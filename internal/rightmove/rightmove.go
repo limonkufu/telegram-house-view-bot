@@ -75,6 +75,9 @@ func FetchAndParse(ctx context.Context, rawURL string) (PropertyDetails, error) 
 			details.Agency = ""
 		}
 	}
+	if details.Address != "" {
+		details.Address = cleanAddress(details.Address)
+	}
 	return details, nil
 }
 
@@ -135,7 +138,15 @@ func extractDetailsFromJSONLD(doc *goquery.Document) (string, string) {
 }
 
 func extractDetailsFromHTML(doc *goquery.Document) (string, string, string) {
-	address := strings.TrimSpace(doc.Find(`h1[itemprop="streetAddress"]`).First().Text())
+	address := ""
+	if meta := doc.Find(`meta[itemprop="streetAddress"]`).First(); meta.Length() > 0 {
+		if content, ok := meta.Attr("content"); ok {
+			address = strings.TrimSpace(content)
+		}
+	}
+	if address == "" {
+		address = strings.TrimSpace(doc.Find(`h1[itemprop="streetAddress"]`).First().Text())
+	}
 	if address == "" {
 		address = strings.TrimSpace(doc.Find("#mapTitleScrollAnchor").First().Text())
 	}
@@ -307,6 +318,46 @@ func isLikelyAddress(title string) bool {
 		return true
 	}
 	return strings.Contains(title, "£")
+}
+
+func cleanAddress(address string) string {
+	if address == "" {
+		return ""
+	}
+	parts := strings.Split(address, ",")
+	if len(parts) < 3 {
+		return strings.TrimSpace(address)
+	}
+	clean := make([]string, 0, len(parts))
+	for i, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if i > 0 && i < len(parts)-1 && isDescriptorSegment(part) {
+			continue
+		}
+		clean = append(clean, part)
+	}
+	if len(clean) == 0 {
+		return strings.TrimSpace(address)
+	}
+	return strings.Join(clean, ", ")
+}
+
+func isDescriptorSegment(segment string) bool {
+	lower := strings.ToLower(segment)
+	descriptors := []string{
+		"detached", "semi-detached", "terraced", "apartment", "flat", "bungalow",
+		"home", "house", "studio", "maisonette", "mews", "cottage", "villa",
+		"barn", "farm", "plot", "land", "new build", "large", "spacious", "luxury",
+	}
+	for _, word := range descriptors {
+		if strings.Contains(lower, word) {
+			return true
+		}
+	}
+	return false
 }
 
 func formatPrice(value interface{}, currency string) string {

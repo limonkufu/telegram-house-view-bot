@@ -44,6 +44,47 @@ func TestExtractAddressFromJSONLD(t *testing.T) {
 	}
 }
 
+func TestExtractDetailsFromHTML(t *testing.T) {
+	html := `<html><body>
+<main>
+  <article>
+    <div data-testid="priceQualifier">Guide Price</div>
+    <div><span>£530,000</span></div>
+  </article>
+  <div itemprop="address">
+    <h1 itemprop="streetAddress">Langdale Road, Heaton Chapel</h1>
+  </div>
+  <a href="/estate-agents/agent/Foo/Bar-123.html"><img alt="Foo Agents, Bar" src="logo.png"/></a>
+</main>
+</body></html>`
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	address, price, agency := extractDetailsFromHTML(doc)
+	if address != "Langdale Road, Heaton Chapel" {
+		t.Fatalf("unexpected address: %q", address)
+	}
+	if price != "£530,000" {
+		t.Fatalf("unexpected price: %q", price)
+	}
+	if agency != "Foo Agents, Bar" {
+		t.Fatalf("unexpected agency: %q", agency)
+	}
+}
+
+func TestCleanAddress(t *testing.T) {
+	address := cleanAddress("Leamans Road, LARGE detached home, Haslington")
+	if address != "Leamans Road, Haslington" {
+		t.Fatalf("unexpected clean address: %q", address)
+	}
+
+	address = cleanAddress("High Street, Old Town, Haslington")
+	if address != "High Street, Old Town, Haslington" {
+		t.Fatalf("unexpected clean address: %q", address)
+	}
+}
+
 func TestFormatAddressString(t *testing.T) {
 	address := formatAddress("4 Loman Way, Sandbach")
 	if address != "4 Loman Way, Sandbach" {
