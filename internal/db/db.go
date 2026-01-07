@@ -127,6 +127,36 @@ WHERE user_id = ? AND status = ?`,
 	return result.RowsAffected()
 }
 
+func (s *Store) DeleteViewing(ctx context.Context, userID, viewingID int64) (int64, error) {
+	result, err := s.db.ExecContext(ctx, `
+DELETE FROM viewings
+WHERE id = ? AND user_id = ?`,
+		viewingID, userID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+func (s *Store) DeletePropertyViewings(ctx context.Context, userID int64, propertyID, rightmoveURL string) (int64, error) {
+	query, args := propertyDeleteQuery(userID, propertyID, rightmoveURL)
+	result, err := s.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+func (s *Store) CountPropertyViewings(ctx context.Context, userID int64, propertyID, rightmoveURL string) (int64, error) {
+	query, args := propertyCountQuery(userID, propertyID, rightmoveURL)
+	var count int64
+	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
 func (s *Store) CreateDraftViewing(ctx context.Context, input Viewing) (Viewing, error) {
 	if strings.TrimSpace(input.RightmoveURL) == "" {
 		return Viewing{}, fmt.Errorf("rightmove_url is required")
@@ -233,6 +263,27 @@ LIMIT ?`,
 		"%"+query+"%",
 		limit,
 	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	return scanViewings(rows)
+}
+
+func (s *Store) ListAllViewings(ctx context.Context, userID int64, limit int) ([]Viewing, error) {
+	base := `
+SELECT id, user_id, chat_id, rightmove_url, property_id, address, agency, price,
+       starts_at_utc, ends_at_utc, timezone, status, created_at, updated_at
+FROM viewings
+WHERE user_id = ?
+ORDER BY COALESCE(starts_at_utc, created_at) ASC`
+	args := []any{userID}
+	if limit > 0 {
+		base += "\nLIMIT ?"
+		args = append(args, limit)
+	}
+	rows, err := s.db.QueryContext(ctx, base, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -355,4 +406,34 @@ func nullIfEmpty(value string) interface{} {
 		return nil
 	}
 	return value
+}
+
+func propertyDeleteQuery(userID int64, propertyID, rightmoveURL string) (string, []any) {
+	if strings.TrimSpace(propertyID) != "" {
+		pattern := "%properties/" + strings.TrimSpace(propertyID) + "%"
+		return `
+DELETE FROM viewings
+WHERE user_id = ? AND (property_id = ? OR rightmove_url LIKE ?)`,
+			[]any{userID, propertyID, pattern}
+	}
+	return `
+DELETE FROM viewings
+WHERE user_id = ? AND rightmove_url = ?`,
+		[]any{userID, rightmoveURL}
+}
+
+func propertyCountQuery(userID int64, propertyID, rightmoveURL string) (string, []any) {
+	if strings.TrimSpace(propertyID) != "" {
+		pattern := "%properties/" + strings.TrimSpace(propertyID) + "%"
+		return `
+SELECT COUNT(*)
+FROM viewings
+WHERE user_id = ? AND (property_id = ? OR rightmove_url LIKE ?)`,
+			[]any{userID, propertyID, pattern}
+	}
+	return `
+SELECT COUNT(*)
+FROM viewings
+WHERE user_id = ? AND rightmove_url = ?`,
+		[]any{userID, rightmoveURL}
 }

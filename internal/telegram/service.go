@@ -43,6 +43,7 @@ func (s *Service) Register(handler *th.BotHandler) {
 	handler.HandleMessage(s.handleUpcoming, th.CommandEqual("upcoming"))
 	handler.HandleMessage(s.handleSearch, th.CommandEqual("search"))
 	handler.HandleMessage(s.handleCancel, th.CommandEqual("cancel"))
+	handler.HandleMessage(s.handleAll, th.CommandEqual("all"))
 	handler.HandleMessage(s.handleRightmoveLink, th.AnyMessageWithText())
 	handler.HandleCallbackQuery(s.handleCallback, th.AnyCallbackQueryWithMessage())
 }
@@ -57,6 +58,7 @@ func (s *Service) handleHelp(ctx *th.Context, message telego.Message) error {
 		"Send a Rightmove link to start a draft viewing.",
 		"Commands:",
 		"/upcoming [n] - list next n viewings",
+		"/all [n] - list all viewings (optional limit)",
 		"/search <query> - search by URL or address",
 		"/cancel - cancel your active draft",
 	}, "\n")
@@ -86,6 +88,25 @@ func (s *Service) handleUpcoming(ctx *th.Context, message telego.Message) error 
 		}
 	}
 	return nil
+}
+
+func (s *Service) handleAll(ctx *th.Context, message telego.Message) error {
+	if !s.isAllowedMessage(message) {
+		s.logMessage(ctx, message).Debug("all denied by allowlist")
+		return nil
+	}
+	limit := parseAllLimit(message.Text)
+	s.logMessage(ctx, message).Info("list all viewings", "limit", limit)
+	viewings, err := s.db.ListAllViewings(ctx, message.From.ID, limit)
+	if err != nil {
+		s.logMessage(ctx, message).Error("list all failed", "error", err)
+		return s.sendError(ctx, message.Chat.ID, "Could not load viewings.")
+	}
+	if len(viewings) == 0 {
+		_, err = s.bot.SendMessage(ctx, tu.Message(tu.ID(message.Chat.ID), "No viewings yet."))
+		return err
+	}
+	return s.sendCompactList(ctx, message.Chat.ID, viewings)
 }
 
 func (s *Service) handleCancel(ctx *th.Context, message telego.Message) error {
@@ -276,6 +297,82 @@ func (s *Service) handleCallback(ctx *th.Context, query telego.CallbackQuery) er
 			return err
 		}
 		return s.answerCallback(ctx, query.ID, "")
+	case "delete":
+		if len(parts) != 2 {
+			return s.answerCallback(ctx, query.ID, "Invalid selection.")
+		}
+		viewingID, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil {
+			return s.answerCallback(ctx, query.ID, "Invalid selection.")
+		}
+		s.logCallback(ctx, query).Info("delete requested", "viewing_id", viewingID)
+		if err := s.sendDeleteMenu(ctx, chatID, viewingID); err != nil {
+			return err
+		}
+		return s.answerCallback(ctx, query.ID, "")
+	case "delete_viewing":
+		if len(parts) != 2 {
+			return s.answerCallback(ctx, query.ID, "Invalid selection.")
+		}
+		viewingID, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil {
+			return s.answerCallback(ctx, query.ID, "Invalid selection.")
+		}
+		s.logCallback(ctx, query).Info("delete viewing requested", "viewing_id", viewingID)
+		if err := s.sendDeleteViewingConfirm(ctx, chatID, viewingID); err != nil {
+			return err
+		}
+		return s.answerCallback(ctx, query.ID, "")
+	case "delete_house":
+		if len(parts) != 2 {
+			return s.answerCallback(ctx, query.ID, "Invalid selection.")
+		}
+		viewingID, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil {
+			return s.answerCallback(ctx, query.ID, "Invalid selection.")
+		}
+		s.logCallback(ctx, query).Info("delete house requested", "viewing_id", viewingID)
+		if err := s.sendDeleteHouseConfirm(ctx, chatID, query.From.ID, viewingID); err != nil {
+			return err
+		}
+		return s.answerCallback(ctx, query.ID, "")
+	case "delete_confirm_viewing":
+		if len(parts) != 2 {
+			return s.answerCallback(ctx, query.ID, "Invalid selection.")
+		}
+		viewingID, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil {
+			return s.answerCallback(ctx, query.ID, "Invalid selection.")
+		}
+		s.logCallback(ctx, query).Info("delete viewing confirmed", "viewing_id", viewingID)
+		if err := s.deleteViewing(ctx, chatID, query.From.ID, viewingID); err != nil {
+			return err
+		}
+		return s.answerCallback(ctx, query.ID, "Deleted.")
+	case "delete_confirm_house":
+		if len(parts) != 2 {
+			return s.answerCallback(ctx, query.ID, "Invalid selection.")
+		}
+		viewingID, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil {
+			return s.answerCallback(ctx, query.ID, "Invalid selection.")
+		}
+		s.logCallback(ctx, query).Info("delete house confirmed", "viewing_id", viewingID)
+		if err := s.deleteHouse(ctx, chatID, query.From.ID, viewingID); err != nil {
+			return err
+		}
+		return s.answerCallback(ctx, query.ID, "Deleted.")
+	case "delete_cancel":
+		if len(parts) != 2 {
+			return s.answerCallback(ctx, query.ID, "Invalid selection.")
+		}
+		viewingID, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil {
+			return s.answerCallback(ctx, query.ID, "Invalid selection.")
+		}
+		s.logCallback(ctx, query).Info("delete cancelled", "viewing_id", viewingID)
+		_, err = s.bot.SendMessage(ctx, tu.Message(tu.ID(chatID), "Delete cancelled."))
+		return err
 	default:
 		s.logCallback(ctx, query).Debug("callback ignored (unknown prefix)", "data", query.Data)
 		return s.answerCallback(ctx, query.ID, "")
@@ -374,10 +471,19 @@ func (s *Service) sendViewingCard(ctx context.Context, chatID int64, viewing db.
 		tu.InlineKeyboardRow(
 			tu.InlineKeyboardButton("Details").WithCallbackData(fmt.Sprintf("details:%d", viewing.ID)),
 			tu.InlineKeyboardButton("ICS").WithCallbackData(fmt.Sprintf("ics:%d", viewing.ID)),
+			tu.InlineKeyboardButton("Delete").WithCallbackData(fmt.Sprintf("delete:%d", viewing.ID)),
 		),
 	)
 	_, err := s.bot.SendMessage(ctx, tu.Message(tu.ID(chatID), text).WithReplyMarkup(keyboard))
 	return err
+}
+
+func (s *Service) sendCompactList(ctx context.Context, chatID int64, viewings []db.Viewing) error {
+	lines := make([]string, 0, len(viewings))
+	for _, viewing := range viewings {
+		lines = append(lines, compactViewingLine(viewing, s.tz))
+	}
+	return s.sendChunkedMessage(ctx, chatID, strings.Join(lines, "\n"))
 }
 
 func (s *Service) sendError(ctx context.Context, chatID int64, message string) error {
@@ -421,6 +527,108 @@ func (s *Service) logCallback(ctx *th.Context, query telego.CallbackQuery) *slog
 	)
 }
 
+func (s *Service) sendDeleteMenu(ctx context.Context, chatID, viewingID int64) error {
+	viewing, err := s.db.GetViewing(ctx, viewingID)
+	if err != nil {
+		s.log.Error("load viewing for delete failed", "viewing_id", viewingID, "error", err)
+		return s.sendError(ctx, chatID, "Could not load viewing.")
+	}
+	text := fmt.Sprintf("Delete options for \"%s\".", buildSummary(viewing))
+	keyboard := tu.InlineKeyboard(
+		tu.InlineKeyboardRow(
+			tu.InlineKeyboardButton("Delete viewing").WithCallbackData(fmt.Sprintf("delete_viewing:%d", viewingID)),
+			tu.InlineKeyboardButton("Delete house").WithCallbackData(fmt.Sprintf("delete_house:%d", viewingID)),
+		),
+		tu.InlineKeyboardRow(
+			tu.InlineKeyboardButton("Keep").WithCallbackData(fmt.Sprintf("delete_cancel:%d", viewingID)),
+		),
+	)
+	_, err = s.bot.SendMessage(ctx, tu.Message(tu.ID(chatID), text).WithReplyMarkup(keyboard))
+	return err
+}
+
+func (s *Service) sendDeleteViewingConfirm(ctx context.Context, chatID, viewingID int64) error {
+	viewing, err := s.db.GetViewing(ctx, viewingID)
+	if err != nil {
+		s.log.Error("load viewing for delete confirm failed", "viewing_id", viewingID, "error", err)
+		return s.sendError(ctx, chatID, "Could not load viewing.")
+	}
+	text := fmt.Sprintf("Delete viewing \"%s\"? This cannot be undone.", buildSummary(viewing))
+	keyboard := tu.InlineKeyboard(
+		tu.InlineKeyboardRow(
+			tu.InlineKeyboardButton("Confirm delete").WithCallbackData(fmt.Sprintf("delete_confirm_viewing:%d", viewingID)),
+			tu.InlineKeyboardButton("Keep").WithCallbackData(fmt.Sprintf("delete_cancel:%d", viewingID)),
+		),
+	)
+	_, err = s.bot.SendMessage(ctx, tu.Message(tu.ID(chatID), text).WithReplyMarkup(keyboard))
+	return err
+}
+
+func (s *Service) sendDeleteHouseConfirm(ctx context.Context, chatID, userID, viewingID int64) error {
+	viewing, err := s.db.GetViewing(ctx, viewingID)
+	if err != nil {
+		s.log.Error("load viewing for delete house confirm failed", "viewing_id", viewingID, "error", err)
+		return s.sendError(ctx, chatID, "Could not load viewing.")
+	}
+	propertyID, rightmoveURL := propertyKey(viewing)
+	count, err := s.db.CountPropertyViewings(ctx, userID, propertyID, rightmoveURL)
+	if err != nil {
+		s.log.Error("count property viewings failed", "viewing_id", viewingID, "error", err)
+		return s.sendError(ctx, chatID, "Could not load viewings.")
+	}
+	text := fmt.Sprintf("Delete all %d viewings for \"%s\"? This cannot be undone.", count, buildSummary(viewing))
+	keyboard := tu.InlineKeyboard(
+		tu.InlineKeyboardRow(
+			tu.InlineKeyboardButton("Confirm delete house").WithCallbackData(fmt.Sprintf("delete_confirm_house:%d", viewingID)),
+			tu.InlineKeyboardButton("Keep").WithCallbackData(fmt.Sprintf("delete_cancel:%d", viewingID)),
+		),
+	)
+	_, err = s.bot.SendMessage(ctx, tu.Message(tu.ID(chatID), text).WithReplyMarkup(keyboard))
+	return err
+}
+
+func (s *Service) deleteViewing(ctx context.Context, chatID, userID, viewingID int64) error {
+	deleted, err := s.db.DeleteViewing(ctx, userID, viewingID)
+	if err != nil {
+		s.log.Error("delete viewing failed", "viewing_id", viewingID, "error", err)
+		return s.sendError(ctx, chatID, "Failed to delete viewing.")
+	}
+	if deleted == 0 {
+		_, err = s.bot.SendMessage(ctx, tu.Message(tu.ID(chatID), "Nothing to delete."))
+		return err
+	}
+	_, err = s.bot.SendMessage(ctx, tu.Message(tu.ID(chatID), "Viewing deleted."))
+	return err
+}
+
+func (s *Service) deleteHouse(ctx context.Context, chatID, userID, viewingID int64) error {
+	viewing, err := s.db.GetViewing(ctx, viewingID)
+	if err != nil {
+		s.log.Error("load viewing for delete house failed", "viewing_id", viewingID, "error", err)
+		return s.sendError(ctx, chatID, "Could not load viewing.")
+	}
+	propertyID, rightmoveURL := propertyKey(viewing)
+	deleted, err := s.db.DeletePropertyViewings(ctx, userID, propertyID, rightmoveURL)
+	if err != nil {
+		s.log.Error("delete house failed", "viewing_id", viewingID, "error", err)
+		return s.sendError(ctx, chatID, "Failed to delete house.")
+	}
+	if deleted == 0 {
+		_, err = s.bot.SendMessage(ctx, tu.Message(tu.ID(chatID), "Nothing to delete."))
+		return err
+	}
+	_, err = s.bot.SendMessage(ctx, tu.Message(tu.ID(chatID), fmt.Sprintf("Deleted %d viewings for this house.", deleted)))
+	return err
+}
+
+func propertyKey(viewing db.Viewing) (string, string) {
+	propertyID := strings.TrimSpace(viewing.PropertyID)
+	if propertyID == "" {
+		propertyID = rightmove.ExtractPropertyID(viewing.RightmoveURL)
+	}
+	return propertyID, viewing.RightmoveURL
+}
+
 func buildSummary(viewing db.Viewing) string {
 	base := viewing.Address
 	if base == "" && viewing.PropertyID != "" {
@@ -436,6 +644,14 @@ func buildSummary(viewing db.Viewing) string {
 		return fmt.Sprintf("%s - %s", base, viewing.Agency)
 	}
 	return base
+}
+
+func compactViewingLine(viewing db.Viewing, tz *time.Location) string {
+	when := "TBD"
+	if viewing.StartsAtUTC != nil {
+		when = viewing.StartsAtUTC.In(tz).Format("2006-01-02 15:04")
+	}
+	return fmt.Sprintf("[%d] %s | %s", viewing.ID, when, buildSummary(viewing))
 }
 
 func buildDateKeyboard(viewingID int64, now time.Time) *telego.InlineKeyboardMarkup {
@@ -505,4 +721,38 @@ func parseLimit(text string, fallback int) int {
 		return 50
 	}
 	return limit
+}
+
+func parseAllLimit(text string) int {
+	_, _, args := tu.ParseCommand(text)
+	if len(args) == 0 {
+		return 0
+	}
+	limit, err := strconv.Atoi(args[0])
+	if err != nil || limit <= 0 {
+		return 0
+	}
+	if limit > 500 {
+		return 500
+	}
+	return limit
+}
+
+func (s *Service) sendChunkedMessage(ctx context.Context, chatID int64, text string) error {
+	const maxChunk = 3500
+	for len(text) > 0 {
+		chunk := text
+		if len(chunk) > maxChunk {
+			cut := strings.LastIndex(chunk[:maxChunk], "\n")
+			if cut <= 0 {
+				cut = maxChunk
+			}
+			chunk = chunk[:cut]
+		}
+		if _, err := s.bot.SendMessage(ctx, tu.Message(tu.ID(chatID), chunk)); err != nil {
+			return err
+		}
+		text = strings.TrimPrefix(text[len(chunk):], "\n")
+	}
+	return nil
 }

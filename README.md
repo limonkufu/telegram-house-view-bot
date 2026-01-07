@@ -50,6 +50,34 @@ export ALLOWED_USER_IDS=123
 go run ./cmd/bot
 ```
 
+## Commands & Capabilities
+Send a Rightmove link to create a draft viewing, then pick a date/time to receive an `.ics` and a paste-ready note.
+
+Slash commands:
+- `/help` - show usage and commands.
+- `/upcoming [n]` - list the next `n` booked viewings (default 10).
+- `/all [n]` - list all viewings (optional limit).
+- `/search <query>` - search by Rightmove URL or address text.
+- `/cancel` - cancel your current draft viewing.
+
+Inline actions:
+- `Details` - show viewing details.
+- `ICS` - re-send the calendar file.
+- `Delete` - open delete options (viewing or house, confirmation required).
+
+## API Endpoints
+The bot listens for Telegram webhooks over HTTP. Configure with `WEBHOOK_PATH` and `HTTP_LISTEN_ADDR`.
+
+- `POST {WEBHOOK_PATH}` - Telegram webhook receiver.
+
+Example:
+```bash
+curl -X POST "http://localhost:8080/telegram/webhook" \
+  -H "Content-Type: application/json" \
+  -H "X-Telegram-Bot-Api-Secret-Token: <secret>" \
+  -d '{"update_id":1,"message":{"message_id":1,"date":0,"chat":{"id":123,"type":"private"},"text":"ping"}}'
+```
+
 ## Docker
 ```bash
 docker build -t telegram-house-view-bot .
@@ -78,7 +106,5 @@ go test ./...
 ## SPEC.md Gaps
 | Area | What's missing | Notes |
 | --- | --- | --- |
-| Docker packaging | Dockerfile / container build | SPEC includes a single-container deployment example. |
 | Search by URL | Extract property ID before searching | Current search uses `LIKE` on `rightmove_url`; no explicit property ID extraction. |
-| Rightmove agency parsing | Parse agency from JSON-LD or DOM | Current parsing only uses OpenGraph `og:site_name`. |
 | Time entry fallback | Manual time input flow | Optional in SPEC; not implemented. |

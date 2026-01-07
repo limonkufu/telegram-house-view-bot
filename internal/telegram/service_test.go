@@ -28,3 +28,18 @@ func TestParseLimit(t *testing.T) {
 		t.Fatalf("expected max limit 50, got %d", got)
 	}
 }
+
+func TestParseAllLimit(t *testing.T) {
+	if got := parseAllLimit("/all 25"); got != 25 {
+		t.Fatalf("expected limit 25, got %d", got)
+	}
+	if got := parseAllLimit("/all"); got != 0 {
+		t.Fatalf("expected no limit, got %d", got)
+	}
+	if got := parseAllLimit("/all abc"); got != 0 {
+		t.Fatalf("expected no limit for invalid input, got %d", got)
+	}
+	if got := parseAllLimit("/all 9999"); got != 500 {
+		t.Fatalf("expected cap at 500, got %d", got)
+	}
+}

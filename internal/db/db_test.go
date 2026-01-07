@@ -81,6 +81,161 @@ func TestCancelDrafts(t *testing.T) {
 	}
 }
 
+func TestDeleteViewing(t *testing.T) {
+	ctx := context.Background()
+	store, cleanup := newTestStore(t)
+	defer cleanup()
+
+	viewing, err := store.CreateDraftViewing(ctx, Viewing{
+		UserID:       1,
+		ChatID:       10,
+		RightmoveURL: "https://www.rightmove.co.uk/properties/123",
+		Timezone:     "Europe/London",
+	})
+	if err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+
+	other, err := store.CreateDraftViewing(ctx, Viewing{
+		UserID:       2,
+		ChatID:       20,
+		RightmoveURL: "https://www.rightmove.co.uk/properties/456",
+		Timezone:     "Europe/London",
+	})
+	if err != nil {
+		t.Fatalf("create other draft: %v", err)
+	}
+
+	deleted, err := store.DeleteViewing(ctx, 1, viewing.ID)
+	if err != nil {
+		t.Fatalf("delete viewing: %v", err)
+	}
+	if deleted != 1 {
+		t.Fatalf("expected 1 row deleted, got %d", deleted)
+	}
+
+	if _, err := store.GetViewing(ctx, viewing.ID); err == nil {
+		t.Fatalf("expected missing viewing to error")
+	}
+
+	stillThere, err := store.GetViewing(ctx, other.ID)
+	if err != nil {
+		t.Fatalf("load other viewing: %v", err)
+	}
+	if stillThere.ID != other.ID {
+		t.Fatalf("unexpected viewing loaded")
+	}
+}
+
+func TestDeletePropertyViewings(t *testing.T) {
+	ctx := context.Background()
+	store, cleanup := newTestStore(t)
+	defer cleanup()
+
+	viewingA, err := store.CreateDraftViewing(ctx, Viewing{
+		UserID:       1,
+		ChatID:       10,
+		RightmoveURL: "https://www.rightmove.co.uk/properties/123",
+		PropertyID:   "123",
+		Timezone:     "Europe/London",
+	})
+	if err != nil {
+		t.Fatalf("create viewing A: %v", err)
+	}
+	viewingB, err := store.CreateDraftViewing(ctx, Viewing{
+		UserID:       1,
+		ChatID:       10,
+		RightmoveURL: "https://www.rightmove.co.uk/properties/123#/?channel=RES_BUY",
+		Timezone:     "Europe/London",
+	})
+	if err != nil {
+		t.Fatalf("create viewing B: %v", err)
+	}
+	other, err := store.CreateDraftViewing(ctx, Viewing{
+		UserID:       1,
+		ChatID:       10,
+		RightmoveURL: "https://www.rightmove.co.uk/properties/456",
+		PropertyID:   "456",
+		Timezone:     "Europe/London",
+	})
+	if err != nil {
+		t.Fatalf("create other viewing: %v", err)
+	}
+
+	count, err := store.CountPropertyViewings(ctx, 1, "123", viewingA.RightmoveURL)
+	if err != nil {
+		t.Fatalf("count property viewings: %v", err)
+	}
+	if count != 2 {
+		t.Fatalf("expected 2 viewings, got %d", count)
+	}
+
+	deleted, err := store.DeletePropertyViewings(ctx, 1, "123", viewingA.RightmoveURL)
+	if err != nil {
+		t.Fatalf("delete property viewings: %v", err)
+	}
+	if deleted != 2 {
+		t.Fatalf("expected 2 viewings deleted, got %d", deleted)
+	}
+
+	if _, err := store.GetViewing(ctx, viewingA.ID); err == nil {
+		t.Fatalf("expected viewing A deleted")
+	}
+	if _, err := store.GetViewing(ctx, viewingB.ID); err == nil {
+		t.Fatalf("expected viewing B deleted")
+	}
+
+	remaining, err := store.GetViewing(ctx, other.ID)
+	if err != nil {
+		t.Fatalf("expected other viewing to remain: %v", err)
+	}
+	if remaining.ID != other.ID {
+		t.Fatalf("unexpected remaining viewing")
+	}
+}
+
+func TestListAllViewings(t *testing.T) {
+	ctx := context.Background()
+	store, cleanup := newTestStore(t)
+	defer cleanup()
+
+	first, err := store.CreateDraftViewing(ctx, Viewing{
+		UserID:       1,
+		ChatID:       10,
+		RightmoveURL: "https://www.rightmove.co.uk/properties/111",
+		Timezone:     "Europe/London",
+	})
+	if err != nil {
+		t.Fatalf("create first: %v", err)
+	}
+	second, err := store.CreateDraftViewing(ctx, Viewing{
+		UserID:       1,
+		ChatID:       10,
+		RightmoveURL: "https://www.rightmove.co.uk/properties/222",
+		Timezone:     "Europe/London",
+	})
+	if err != nil {
+		t.Fatalf("create second: %v", err)
+	}
+
+	start := time.Date(2026, 1, 10, 10, 0, 0, 0, time.UTC)
+	end := start.Add(30 * time.Minute)
+	if err := store.FinalizeViewing(ctx, second.ID, start, end); err != nil {
+		t.Fatalf("finalize second: %v", err)
+	}
+
+	viewings, err := store.ListAllViewings(ctx, 1, 0)
+	if err != nil {
+		t.Fatalf("list all: %v", err)
+	}
+	if len(viewings) != 2 {
+		t.Fatalf("expected 2 viewings, got %d", len(viewings))
+	}
+	if viewings[0].ID != first.ID {
+		t.Fatalf("expected first viewing first, got %d", viewings[0].ID)
+	}
+}
+
 func newTestStore(t *testing.T) (*Store, func()) {
 	t.Helper()
 

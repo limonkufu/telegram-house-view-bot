@@ -29,9 +29,11 @@ All timestamps are stored as UTC strings; the handlers convert to/from `Europe/L
 `Service` is the main application layer. It registers handlers for:
 - Rightmove links → draft creation and date picker
 - date/hour/minute callbacks → booking flow
-- `/upcoming`, `/search`, `/help`, `/cancel`
+- `/upcoming`, `/all`, `/search`, `/help`, `/cancel`
+- inline actions: details, ICS, delete viewing, delete house
 
-Keyboard builders (`buildDateKeyboard`, `buildHourKeyboard`, `buildMinuteKeyboard`) keep callback payloads small and consistent. Callback handling dispatches by prefix (`date`, `hour`, `time`, `details`, `ics`) and responds with messages or documents as needed.
+Keyboard builders (`buildDateKeyboard`, `buildTimeKeyboard`) keep callback payloads small and consistent. Callback handling dispatches by prefix (`date`, `time`, `details`, `ics`, `delete`, `delete_confirm_viewing`, `delete_confirm_house`) and responds with messages or documents as needed.
+The delete flow uses a menu step (`delete`) followed by confirmation callbacks (`delete_confirm_viewing`, `delete_confirm_house`) to avoid accidental deletes.
 
 ## Rightmove Parsing (`internal/rightmove`)
 `ExtractPropertyID` pulls the property ID from URLs. `FetchAndParse` performs a best-effort HTML fetch and tries JSON-LD and OpenGraph metadata to extract an address and agency, falling back to empty fields when parsing fails.

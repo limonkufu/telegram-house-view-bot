@@ -52,11 +52,9 @@ Reduce post-call admin to: send Rightmove link → pick date/time → receive `.
    - parsed title preview (address and agency if available)
    - inline keyboard: “Pick a date” (next 14 days)
 4. User taps a date.
-5. Bot shows inline keyboard hour picker.
-6. User taps an hour.
-7. Bot shows inline keyboard minute picker (10-minute increments).
-8. User taps minutes.
-9. Bot finalizes viewing:
+5. Bot shows a single inline keyboard time picker (30-minute increments).
+6. User taps a time.
+7. Bot finalizes viewing:
    - sets `starts_at`, `ends_at` (default duration 30m)
    - marks status `booked`
    - sends:
@@ -67,12 +65,14 @@ Reduce post-call admin to: send Rightmove link → pick date/time → receive `.
 **Time UX constraints**
 Telegram has no native OS date/time picker. Use inline keyboards:
 - Date: next 14 days buttons
-- Time: hour picker then minute picker (`00/10/20/30/40/50`) + “Type time” fallback (optional)
+- Time: a single picker with 30-minute increments + “Type time” fallback (optional)
 
 ### B. Commands
 - `/upcoming [n]`
   - lists next `n` booked viewings (default 10), in chronological order
   - each entry includes a “Details” and “ICS” button
+- `/all [n]`
+  - lists all viewings for the user in a compact list (optional limit)
 - `/search <query>`
   - query can be:
     - Rightmove URL (extract `property_id`)
@@ -107,6 +107,7 @@ CREATE TABLE IF NOT EXISTS viewings (
 
   address TEXT,
   agency TEXT,
+  price TEXT,
 
   starts_at_utc TEXT, -- ISO8601 UTC e.g. 2026-01-10T18:30:00Z
   ends_at_utc TEXT,   -- ISO8601 UTC
@@ -161,17 +162,20 @@ Store `property_id` if found; still accept URLs without it.
 
 ### C. Parse priority order
 1. JSON-LD: `<script type="application/ld+json">`
-   - attempt to parse `address` fields (street/town/postcode)
-2. OpenGraph: `og:title`
-   - often contains a human-readable title
-3. Fallback DOM selectors (brittle; only if needed)
+   - attempt to parse `address` fields (street/town/postcode) and `offers.price`
+2. HTML schema.org fields
+   - address: `h1[itemprop="streetAddress"]` or `#mapTitleScrollAnchor`
+   - price: price block near `data-testid="priceQualifier"`
+3. OpenGraph: `og:title` / `og:description`
+   - only if the title looks like an address
+4. Fallback DOM selectors (brittle; only if needed)
 
 ### D. Title composition rules
 Event title (ICS `SUMMARY`) must be:
 - If `address` present and `agency` present:
-  - `"<address> - <agency>"`
+  - `"<address> - <price> - <agency>"` (price optional)
 - If only `address`:
-  - `"<address>"`
+  - `"<address> - <price>"` (price optional)
 - If neither:
   - `"Rightmove viewing <property_id>"` (or `"Rightmove viewing"`)
 
@@ -245,14 +249,12 @@ Because time selection is via inline keyboards, use:
   - `date:<viewing_id>:YYYY-MM-DD`
 
 ### F. Inline keyboard: hour picker
-- Recommended hours: `09` → `19` (adjustable later; keep default sensible for viewings).
-- Callback data format:
-  - `hour:<viewing_id>:YYYY-MM-DD:HH`
+Deprecated in favor of a single time picker.
 
 ### G. Inline keyboard: minute picker (10-minute increments)
-- Minutes: `00/10/20/30/40/50`
-- Callback data format:
-  - `time:<viewing_id>:YYYY-MM-DD:HH:MM`
+Minutes: `00/30`
+Callback data format:
+- `time:<viewing_id>:YYYY-MM-DD:HH:MM`
 - After time selection:
   - finalize booking (compute `starts_at_utc`, `ends_at_utc`)
   - generate and send ICS + note
@@ -268,6 +270,7 @@ Output should include:
 Buttons:
 - `Details` → `details:<viewing_id>`
 - `ICS` → `ics:<viewing_id>`
+- `Delete` → `delete:<viewing_id>` (opens delete menu)
 
 ### J. `/search <query>`
 Detection:
@@ -314,6 +317,7 @@ Minimum:
 - `WEBHOOK_PATH` (e.g., `/telegram/webhook`)
 - `TIMEZONE` = `Europe/London` (constant, but keep configurable)
 - `LOG_LEVEL`
+- `LOG_FORMAT` (`json` default, or `text`)
 
 Allowlist:
 - `ALLOWED_USER_IDS` (comma-separated integers, e.g. `123,456`)
@@ -325,6 +329,7 @@ Webhook hardening (recommended):
 Optional:
 - `REGISTER_WEBHOOK` (default `true`; if `false`, skip SetWebhook call and only serve the HTTP endpoint)
 - `DROP_PENDING_UPDATES` (default `false`; if `true`, set `drop_pending_updates=true` during SetWebhook)
+- `.env` and `.env.local` are auto-loaded if present (do not override existing env vars)
 
 ---
 
@@ -338,7 +343,7 @@ Optional:
 - `internal/config/`
   - env parsing (`ALLOWED_USER_IDS`, `ALLOWED_CHAT_IDS`, etc.)
 - `internal/db/`
-  - migrations + repository methods (`CreateDraftViewing`, `AbandonDrafts`, `FinalizeViewing`, `ListUpcoming`, `SearchViewings`, ...)
+  - migrations + repository methods (`CreateDraftViewing`, `AbandonDrafts`, `FinalizeViewing`, `ListUpcoming`, `ListAllViewings`, `SearchViewings`, `DeleteViewing`, `DeletePropertyViewings`, ...)
 - `internal/rightmove/`
   - `ExtractPropertyID(url string)`, `FetchAndParse(ctx, url) (address, agency, ...)`
 - `internal/ics/`
@@ -386,3 +391,9 @@ docker run --rm \
    - pasteable note containing the Rightmove URL
 3. `/upcoming` lists booked viewings in the future (Europe/London display).
 4. `/search` finds by Rightmove URL and by address substring and can return details / regenerate ICS.
+### L. Delete actions
+- Delete menu (from list cards):
+  - `Delete viewing` (hard delete one viewing)
+  - `Delete house` (hard delete all viewings for the same property)
+  - `Keep` (cancel)
+- Confirmation required before deletions.
