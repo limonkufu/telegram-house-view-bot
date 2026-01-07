@@ -236,6 +236,92 @@ func TestListAllViewings(t *testing.T) {
 	}
 }
 
+func TestListAllViewingsPage(t *testing.T) {
+	ctx := context.Background()
+	store, cleanup := newTestStore(t)
+	defer cleanup()
+
+	first, err := store.CreateDraftViewing(ctx, Viewing{
+		UserID:       1,
+		ChatID:       10,
+		RightmoveURL: "https://www.rightmove.co.uk/properties/111",
+		Timezone:     "Europe/London",
+	})
+	if err != nil {
+		t.Fatalf("create first: %v", err)
+	}
+	second, err := store.CreateDraftViewing(ctx, Viewing{
+		UserID:       1,
+		ChatID:       10,
+		RightmoveURL: "https://www.rightmove.co.uk/properties/222",
+		Timezone:     "Europe/London",
+	})
+	if err != nil {
+		t.Fatalf("create second: %v", err)
+	}
+
+	viewings, err := store.ListAllViewingsPage(ctx, 1, 1, 0)
+	if err != nil {
+		t.Fatalf("list page: %v", err)
+	}
+	if len(viewings) != 1 {
+		t.Fatalf("expected 1 viewing, got %d", len(viewings))
+	}
+	if viewings[0].ID != first.ID {
+		t.Fatalf("expected first viewing, got %d", viewings[0].ID)
+	}
+
+	next, err := store.ListAllViewingsPage(ctx, 1, 1, 1)
+	if err != nil {
+		t.Fatalf("list next page: %v", err)
+	}
+	if len(next) != 1 || next[0].ID != second.ID {
+		t.Fatalf("expected second viewing, got %+v", next)
+	}
+}
+
+func TestListUpcomingPage(t *testing.T) {
+	ctx := context.Background()
+	store, cleanup := newTestStore(t)
+	defer cleanup()
+
+	first, err := store.CreateDraftViewing(ctx, Viewing{
+		UserID:       1,
+		ChatID:       10,
+		RightmoveURL: "https://www.rightmove.co.uk/properties/111",
+		Timezone:     "Europe/London",
+	})
+	if err != nil {
+		t.Fatalf("create first: %v", err)
+	}
+	second, err := store.CreateDraftViewing(ctx, Viewing{
+		UserID:       1,
+		ChatID:       10,
+		RightmoveURL: "https://www.rightmove.co.uk/properties/222",
+		Timezone:     "Europe/London",
+	})
+	if err != nil {
+		t.Fatalf("create second: %v", err)
+	}
+
+	start := time.Now().Add(2 * time.Hour).UTC()
+	end := start.Add(30 * time.Minute)
+	if err := store.FinalizeViewing(ctx, first.ID, start, end); err != nil {
+		t.Fatalf("finalize first: %v", err)
+	}
+	if err := store.FinalizeViewing(ctx, second.ID, start.Add(2*time.Hour), end.Add(2*time.Hour)); err != nil {
+		t.Fatalf("finalize second: %v", err)
+	}
+
+	viewings, err := store.ListUpcomingPage(ctx, 1, 1, 0)
+	if err != nil {
+		t.Fatalf("list upcoming: %v", err)
+	}
+	if len(viewings) != 1 || viewings[0].ID != first.ID {
+		t.Fatalf("expected first upcoming, got %+v", viewings)
+	}
+}
+
 func newTestStore(t *testing.T) (*Store, func()) {
 	t.Helper()
 

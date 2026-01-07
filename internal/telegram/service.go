@@ -18,7 +18,11 @@ import (
 	"telegram-house-view-bot/internal/rightmove"
 )
 
-const defaultUpcomingLimit = 10
+const (
+	defaultUpcomingLimit = 10
+	listPageSize         = 8
+	listMaxPageSize      = 20
+)
 
 type Service struct {
 	bot *telego.Bot
@@ -71,23 +75,9 @@ func (s *Service) handleUpcoming(ctx *th.Context, message telego.Message) error 
 		s.logMessage(ctx, message).Debug("upcoming denied by allowlist")
 		return nil
 	}
-	limit := parseLimit(message.Text, defaultUpcomingLimit)
+	limit := clampListLimit(parseLimit(message.Text, listPageSize))
 	s.logMessage(ctx, message).Info("list upcoming", "limit", limit)
-	viewings, err := s.db.ListUpcoming(ctx, message.From.ID, limit)
-	if err != nil {
-		s.logMessage(ctx, message).Error("list upcoming failed", "error", err)
-		return s.sendError(ctx, message.Chat.ID, "Could not load upcoming viewings.")
-	}
-	if len(viewings) == 0 {
-		_, err = s.bot.SendMessage(ctx, tu.Message(tu.ID(message.Chat.ID), "No upcoming viewings."))
-		return err
-	}
-	for _, viewing := range viewings {
-		if err := s.sendViewingCard(ctx, message.Chat.ID, viewing); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.sendListMessage(ctx, message.Chat.ID, message.From.ID, "upcoming", 0, limit)
 }
 
 func (s *Service) handleAll(ctx *th.Context, message telego.Message) error {
@@ -96,17 +86,9 @@ func (s *Service) handleAll(ctx *th.Context, message telego.Message) error {
 		return nil
 	}
 	limit := parseAllLimit(message.Text)
+	limit = clampListLimit(limit)
 	s.logMessage(ctx, message).Info("list all viewings", "limit", limit)
-	viewings, err := s.db.ListAllViewings(ctx, message.From.ID, limit)
-	if err != nil {
-		s.logMessage(ctx, message).Error("list all failed", "error", err)
-		return s.sendError(ctx, message.Chat.ID, "Could not load viewings.")
-	}
-	if len(viewings) == 0 {
-		_, err = s.bot.SendMessage(ctx, tu.Message(tu.ID(message.Chat.ID), "No viewings yet."))
-		return err
-	}
-	return s.sendCompactList(ctx, message.Chat.ID, viewings)
+	return s.sendListMessage(ctx, message.Chat.ID, message.From.ID, "all", 0, limit)
 }
 
 func (s *Service) handleCancel(ctx *th.Context, message telego.Message) error {
@@ -148,12 +130,7 @@ func (s *Service) handleSearch(ctx *th.Context, message telego.Message) error {
 		_, err = s.bot.SendMessage(ctx, tu.Message(tu.ID(message.Chat.ID), "No matches found."))
 		return err
 	}
-	for _, viewing := range results {
-		if err := s.sendViewingCard(ctx, message.Chat.ID, viewing); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.sendListMessageForResults(ctx, message.Chat.ID, query, results)
 }
 
 func (s *Service) handleRightmoveLink(ctx *th.Context, message telego.Message) error {
@@ -373,6 +350,25 @@ func (s *Service) handleCallback(ctx *th.Context, query telego.CallbackQuery) er
 		s.logCallback(ctx, query).Info("delete cancelled", "viewing_id", viewingID)
 		_, err = s.bot.SendMessage(ctx, tu.Message(tu.ID(chatID), "Delete cancelled."))
 		return err
+	case "list":
+		if len(parts) != 4 {
+			return s.answerCallback(ctx, query.ID, "Invalid list selection.")
+		}
+		mode := parts[1]
+		page, err := strconv.Atoi(parts[2])
+		if err != nil || page < 0 {
+			return s.answerCallback(ctx, query.ID, "Invalid list selection.")
+		}
+		limit, err := strconv.Atoi(parts[3])
+		if err != nil {
+			return s.answerCallback(ctx, query.ID, "Invalid list selection.")
+		}
+		limit = clampListLimit(limit)
+		s.logCallback(ctx, query).Info("list page requested", "mode", mode, "page", page, "limit", limit)
+		if err := s.editListMessage(ctx, chatID, query.Message.GetMessageID(), query.From.ID, mode, page, limit); err != nil {
+			return err
+		}
+		return s.answerCallback(ctx, query.ID, "")
 	default:
 		s.logCallback(ctx, query).Debug("callback ignored (unknown prefix)", "data", query.Data)
 		return s.answerCallback(ctx, query.ID, "")
@@ -476,14 +472,6 @@ func (s *Service) sendViewingCard(ctx context.Context, chatID int64, viewing db.
 	)
 	_, err := s.bot.SendMessage(ctx, tu.Message(tu.ID(chatID), text).WithReplyMarkup(keyboard))
 	return err
-}
-
-func (s *Service) sendCompactList(ctx context.Context, chatID int64, viewings []db.Viewing) error {
-	lines := make([]string, 0, len(viewings))
-	for _, viewing := range viewings {
-		lines = append(lines, compactViewingLine(viewing, s.tz))
-	}
-	return s.sendChunkedMessage(ctx, chatID, strings.Join(lines, "\n"))
 }
 
 func (s *Service) sendError(ctx context.Context, chatID int64, message string) error {
@@ -651,6 +639,9 @@ func compactViewingLine(viewing db.Viewing, tz *time.Location) string {
 	if viewing.StartsAtUTC != nil {
 		when = viewing.StartsAtUTC.In(tz).Format("2006-01-02 15:04")
 	}
+	if viewing.Status != "" && viewing.Status != "booked" {
+		when = fmt.Sprintf("%s [%s]", when, viewing.Status)
+	}
 	return fmt.Sprintf("[%d] %s | %s", viewing.ID, when, buildSummary(viewing))
 }
 
@@ -738,21 +729,171 @@ func parseAllLimit(text string) int {
 	return limit
 }
 
-func (s *Service) sendChunkedMessage(ctx context.Context, chatID int64, text string) error {
-	const maxChunk = 3500
-	for len(text) > 0 {
-		chunk := text
-		if len(chunk) > maxChunk {
-			cut := strings.LastIndex(chunk[:maxChunk], "\n")
-			if cut <= 0 {
-				cut = maxChunk
-			}
-			chunk = chunk[:cut]
-		}
-		if _, err := s.bot.SendMessage(ctx, tu.Message(tu.ID(chatID), chunk)); err != nil {
-			return err
-		}
-		text = strings.TrimPrefix(text[len(chunk):], "\n")
+func buildListText(mode string, page int, viewings []db.Viewing, tz *time.Location) string {
+	title := "Viewings"
+	switch mode {
+	case "upcoming":
+		title = "Upcoming viewings"
+	case "all":
+		title = "All viewings"
 	}
-	return nil
+	title = fmt.Sprintf("%s (page %d)", title, page+1)
+	return buildListTextWithTitle(title, viewings, tz)
+}
+
+func buildListTextWithTitle(title string, viewings []db.Viewing, tz *time.Location) string {
+	lines := make([]string, 0, len(viewings)+1)
+	lines = append(lines, title)
+	for _, viewing := range viewings {
+		lines = append(lines, compactViewingLine(viewing, tz))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func buildListKeyboard(mode string, page, limit int, viewings []db.Viewing, hasMore bool) *telego.InlineKeyboardMarkup {
+	rows := buildListActionRows(viewings)
+	nav := buildListNavRow(mode, page, limit, hasMore)
+	if len(nav) > 0 {
+		rows = append(rows, nav)
+	}
+	return tu.InlineKeyboard(rows...)
+}
+
+func buildListKeyboardNoNav(viewings []db.Viewing) *telego.InlineKeyboardMarkup {
+	rows := buildListActionRows(viewings)
+	return tu.InlineKeyboard(rows...)
+}
+
+func buildListActionRows(viewings []db.Viewing) [][]telego.InlineKeyboardButton {
+	rows := make([][]telego.InlineKeyboardButton, 0, len(viewings))
+	for _, viewing := range viewings {
+		rows = append(rows, tu.InlineKeyboardRow(
+			tu.InlineKeyboardButton("Details").WithCallbackData(fmt.Sprintf("details:%d", viewing.ID)),
+			tu.InlineKeyboardButton("ICS").WithCallbackData(fmt.Sprintf("ics:%d", viewing.ID)),
+			tu.InlineKeyboardButton("Delete").WithCallbackData(fmt.Sprintf("delete:%d", viewing.ID)),
+		))
+	}
+	return rows
+}
+
+func buildListNavRow(mode string, page, limit int, hasMore bool) []telego.InlineKeyboardButton {
+	var nav []telego.InlineKeyboardButton
+	if page > 0 {
+		nav = append(nav, tu.InlineKeyboardButton("Prev").WithCallbackData(listCallback(mode, page-1, limit)))
+	}
+	if hasMore {
+		nav = append(nav, tu.InlineKeyboardButton("Next").WithCallbackData(listCallback(mode, page+1, limit)))
+	}
+	return nav
+}
+
+func listCallback(mode string, page, limit int) string {
+	return fmt.Sprintf("list:%s:%d:%d", mode, page, limit)
+}
+
+func emptyListMessage(mode string) string {
+	switch mode {
+	case "upcoming":
+		return "No upcoming viewings."
+	case "all":
+		return "No viewings yet."
+	default:
+		return "No viewings."
+	}
+}
+
+func clampListLimit(limit int) int {
+	if limit <= 0 {
+		return listPageSize
+	}
+	if limit > listMaxPageSize {
+		return listMaxPageSize
+	}
+	return limit
+}
+
+func (s *Service) sendListMessage(ctx context.Context, chatID, userID int64, mode string, page, limit int) error {
+	viewings, hasMore, err := s.fetchList(ctx, userID, mode, page, limit)
+	if err != nil {
+		s.log.Error("list fetch failed", "mode", mode, "error", err)
+		return s.sendError(ctx, chatID, "Could not load viewings.")
+	}
+	if len(viewings) == 0 {
+		_, err = s.bot.SendMessage(ctx, tu.Message(tu.ID(chatID), emptyListMessage(mode)))
+		return err
+	}
+	text := buildListText(mode, page, viewings, s.tz)
+	keyboard := buildListKeyboard(mode, page, limit, viewings, hasMore)
+	_, err = s.bot.SendMessage(ctx, tu.Message(tu.ID(chatID), text).WithReplyMarkup(keyboard))
+	return err
+}
+
+func (s *Service) editListMessage(
+	ctx context.Context,
+	chatID int64,
+	messageID int,
+	userID int64,
+	mode string,
+	page int,
+	limit int,
+) error {
+	viewings, hasMore, err := s.fetchList(ctx, userID, mode, page, limit)
+	if err != nil {
+		s.log.Error("list fetch failed", "mode", mode, "error", err)
+		return s.sendError(ctx, chatID, "Could not load viewings.")
+	}
+	if len(viewings) == 0 && page > 0 {
+		return s.editListMessage(ctx, chatID, messageID, userID, mode, page-1, limit)
+	}
+	if len(viewings) == 0 {
+		params := tu.EditMessageText(tu.ID(chatID), messageID, emptyListMessage(mode))
+		_, err := s.bot.EditMessageText(ctx, params)
+		return err
+	}
+	text := buildListText(mode, page, viewings, s.tz)
+	keyboard := buildListKeyboard(mode, page, limit, viewings, hasMore)
+	params := tu.EditMessageText(tu.ID(chatID), messageID, text).WithReplyMarkup(keyboard)
+	_, err = s.bot.EditMessageText(ctx, params)
+	return err
+}
+
+func (s *Service) fetchList(
+	ctx context.Context,
+	userID int64,
+	mode string,
+	page int,
+	limit int,
+) ([]db.Viewing, bool, error) {
+	if page < 0 {
+		page = 0
+	}
+	limit = clampListLimit(limit)
+	offset := page * limit
+	fetchLimit := limit + 1
+	var viewings []db.Viewing
+	var err error
+	switch mode {
+	case "upcoming":
+		viewings, err = s.db.ListUpcomingPage(ctx, userID, fetchLimit, offset)
+	case "all":
+		viewings, err = s.db.ListAllViewingsPage(ctx, userID, fetchLimit, offset)
+	default:
+		return nil, false, fmt.Errorf("unknown list mode %q", mode)
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	hasMore := len(viewings) > limit
+	if hasMore {
+		viewings = viewings[:limit]
+	}
+	return viewings, hasMore, nil
+}
+
+func (s *Service) sendListMessageForResults(ctx context.Context, chatID int64, query string, viewings []db.Viewing) error {
+	title := fmt.Sprintf("Search results for \"%s\"", query)
+	text := buildListTextWithTitle(title, viewings, s.tz)
+	keyboard := buildListKeyboardNoNav(viewings)
+	_, err := s.bot.SendMessage(ctx, tu.Message(tu.ID(chatID), text).WithReplyMarkup(keyboard))
+	return err
 }

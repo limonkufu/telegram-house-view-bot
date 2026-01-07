@@ -69,15 +69,15 @@ Telegram has no native OS date/time picker. Use inline keyboards:
 
 ### B. Commands
 - `/upcoming [n]`
-  - lists next `n` booked viewings (default 10), in chronological order
-  - each entry includes a “Details” and “ICS” button
+  - lists booked viewings in a paginated list (page size optional), in chronological order
+  - each entry includes inline actions: Details, ICS, Delete
 - `/all [n]`
-  - lists all viewings for the user in a compact list (optional limit)
+  - lists all viewings in a paginated list (page size optional)
 - `/search <query>`
   - query can be:
     - Rightmove URL (extract `property_id`)
     - road/town fragment (text search)
-  - returns top matches with “Details/ICS” buttons
+  - returns top matches with inline actions (Details/ICS/Delete)
 
 Optional but recommended:
 - `/help` show usage examples
@@ -229,7 +229,7 @@ Because time selection is via inline keyboards, use:
 - `callback_query` handlers for date/time buttons
 - `message` handlers for:
   - receiving Rightmove link
-  - `/upcoming`, `/search`
+  - `/upcoming`, `/all`, `/search`, `/cancel`
 
 ### C. Webhook endpoint
 - Listen address: `HTTP_LISTEN_ADDR` (default `:8080`)
@@ -265,12 +265,13 @@ Callback data format:
 - Avoid embedding the Rightmove URL in callback data; always key off `viewing_id`.
 
 ### I. `/upcoming [n]`
-Output should include:
-- `Sat 10 Jan 18:30 — 4 Loman Way, Sandbach`
-Buttons:
-- `Details` → `details:<viewing_id>`
-- `ICS` → `ics:<viewing_id>`
-- `Delete` → `delete:<viewing_id>` (opens delete menu)
+Output should include a paginated list view:
+- One compact line per viewing (ID, date, summary).
+- Inline actions per row: `Details`, `ICS`, `Delete`.
+- Navigation buttons: `Prev` / `Next`.
+
+### I.1 `/all [n]`
+- Same list view as `/upcoming`, but includes all viewings (draft/booked/cancelled).
 
 ### J. `/search <query>`
 Detection:
@@ -279,7 +280,7 @@ Detection:
 Else:
 - `LIKE` match on `address` and `rightmove_url` (FTS optional later)
 
-Return top results with same `Details/ICS` actions.
+Return top results with the same inline actions (Details/ICS/Delete).
 
 ### K. Allowlist (selected users/chats only)
 - Bot must only act when:
@@ -386,11 +387,12 @@ docker run --rm \
 ## 11) Acceptance criteria (v1)
 
 1. Sending a Rightmove link creates a draft and prompts for date (next 14 days).
-2. Selecting date, hour, then minutes books a viewing and sends:
+2. Selecting date and time books a viewing and sends:
    - `.ics` file attachment
    - pasteable note containing the Rightmove URL
-3. `/upcoming` lists booked viewings in the future (Europe/London display).
-4. `/search` finds by Rightmove URL and by address substring and can return details / regenerate ICS.
+3. `/upcoming` lists booked viewings in a paginated list with inline actions.
+4. `/all` lists all viewings in a paginated list.
+5. `/search` finds by Rightmove URL and by address substring and can return details / regenerate ICS.
 ### L. Delete actions
 - Delete menu (from list cards):
   - `Delete viewing` (hard delete one viewing)

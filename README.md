@@ -55,8 +55,8 @@ Send a Rightmove link to create a draft viewing, then pick a date/time to receiv
 
 Slash commands:
 - `/help` - show usage and commands.
-- `/upcoming [n]` - list the next `n` booked viewings (default 10).
-- `/all [n]` - list all viewings (optional limit).
+- `/upcoming [n]` - list upcoming viewings in a paginated list (page size optional).
+- `/all [n]` - list all viewings in a paginated list (page size optional).
 - `/search <query>` - search by Rightmove URL or address text.
 - `/cancel` - cancel your current draft viewing.
 
@@ -64,6 +64,7 @@ Inline actions:
 - `Details` - show viewing details.
 - `ICS` - re-send the calendar file.
 - `Delete` - open delete options (viewing or house, confirmation required).
+- `Prev` / `Next` - paginate list views.
 
 ## API Endpoints
 The bot listens for Telegram webhooks over HTTP. Configure with `WEBHOOK_PATH` and `HTTP_LISTEN_ADDR`.

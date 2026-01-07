@@ -240,6 +240,34 @@ LIMIT ?`,
 	return scanViewings(rows)
 }
 
+func (s *Store) ListUpcomingPage(ctx context.Context, userID int64, limit, offset int) ([]Viewing, error) {
+	if limit <= 0 {
+		limit = 10
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT id, user_id, chat_id, rightmove_url, property_id, address, agency, price,
+       starts_at_utc, ends_at_utc, timezone, status, created_at, updated_at
+FROM viewings
+WHERE user_id = ? AND status = ? AND starts_at_utc >= ?
+ORDER BY starts_at_utc ASC
+LIMIT ? OFFSET ?`,
+		userID,
+		statusBooked,
+		time.Now().UTC().Format(time.RFC3339),
+		limit,
+		offset,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	return scanViewings(rows)
+}
+
 func (s *Store) SearchViewings(ctx context.Context, userID int64, query string, limit int) ([]Viewing, error) {
 	if limit <= 0 {
 		limit = 10
@@ -284,6 +312,32 @@ ORDER BY COALESCE(starts_at_utc, created_at) ASC`
 		args = append(args, limit)
 	}
 	rows, err := s.db.QueryContext(ctx, base, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	return scanViewings(rows)
+}
+
+func (s *Store) ListAllViewingsPage(ctx context.Context, userID int64, limit, offset int) ([]Viewing, error) {
+	if limit <= 0 {
+		limit = 10
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT id, user_id, chat_id, rightmove_url, property_id, address, agency, price,
+       starts_at_utc, ends_at_utc, timezone, status, created_at, updated_at
+FROM viewings
+WHERE user_id = ?
+ORDER BY COALESCE(starts_at_utc, created_at) ASC
+LIMIT ? OFFSET ?`,
+		userID,
+		limit,
+		offset,
+	)
 	if err != nil {
 		return nil, err
 	}

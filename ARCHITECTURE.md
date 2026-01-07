@@ -32,7 +32,9 @@ All timestamps are stored as UTC strings; the handlers convert to/from `Europe/L
 - `/upcoming`, `/all`, `/search`, `/help`, `/cancel`
 - inline actions: details, ICS, delete viewing, delete house
 
-Keyboard builders (`buildDateKeyboard`, `buildTimeKeyboard`) keep callback payloads small and consistent. Callback handling dispatches by prefix (`date`, `time`, `details`, `ics`, `delete`, `delete_confirm_viewing`, `delete_confirm_house`) and responds with messages or documents as needed.
+List views are rendered as a single message with inline actions and Prev/Next navigation; callbacks update the list in-place.
+
+Keyboard builders (`buildDateKeyboard`, `buildTimeKeyboard`) keep callback payloads small and consistent. Callback handling dispatches by prefix (`date`, `time`, `details`, `ics`, `delete`, `delete_confirm_viewing`, `delete_confirm_house`, `list`) and responds with messages or documents as needed.
 The delete flow uses a menu step (`delete`) followed by confirmation callbacks (`delete_confirm_viewing`, `delete_confirm_house`) to avoid accidental deletes.
 
 ## Rightmove Parsing (`internal/rightmove`)
