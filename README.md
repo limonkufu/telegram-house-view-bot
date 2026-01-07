@@ -16,6 +16,7 @@ Required environment variables:
 - `WEBHOOK_PATH` (for example, `/telegram/webhook`)
 
 Tip: start from `.env.example` and load it with your preferred tooling (`direnv`, `dotenv`, etc.).
+The app will also read `.env` and `.env.local` automatically (without overriding existing environment variables).
 
 Common optional variables:
 - `HTTP_LISTEN_ADDR` (default `:8080`)
@@ -25,8 +26,9 @@ Common optional variables:
 - `DROP_PENDING_UPDATES` (default `false`)
 - `TIMEZONE` (default `Europe/London`)
 - `LOG_LEVEL` (`debug`, `info`, `warn`, `error`)
+- `LOG_FORMAT` (`json` default, or `text`)
 
-Logs are emitted as JSON to stdout with request context fields (update ID, chat ID, user ID) when available.
+Logs are emitted to stdout with request context fields (update ID, chat ID, user ID) when available.
 
 ## Develop
 ```bash

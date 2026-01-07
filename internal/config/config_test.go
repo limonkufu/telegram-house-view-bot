@@ -11,6 +11,7 @@ func TestLoadValid(t *testing.T) {
 	t.Setenv("ALLOWED_CHAT_IDS", "-1001")
 	t.Setenv("REGISTER_WEBHOOK", "false")
 	t.Setenv("DROP_PENDING_UPDATES", "true")
+	t.Setenv("LOG_FORMAT", "text")
 
 	cfg, err := Load()
 	if err != nil {
@@ -27,6 +28,9 @@ func TestLoadValid(t *testing.T) {
 	}
 	if !cfg.DropPendingUpdate {
 		t.Fatalf("expected DropPendingUpdate true")
+	}
+	if cfg.LogFormat != "text" {
+		t.Fatalf("expected LogFormat text, got %q", cfg.LogFormat)
 	}
 	if !cfg.IsAllowed(123, 0) {
 		t.Fatalf("expected user to be allowed")

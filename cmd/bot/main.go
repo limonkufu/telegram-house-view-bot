@@ -29,7 +29,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	logger := logging.New(cfg.LogLevel)
+	logger := logging.NewWithFormat(cfg.LogLevel, cfg.LogFormat)
 	logger.Info("starting bot", "listen_addr", cfg.HTTPListenAddr, "timezone", cfg.Timezone)
 	logger.Info(
 		"allowlist loaded",

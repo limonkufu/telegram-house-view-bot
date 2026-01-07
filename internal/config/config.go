@@ -17,6 +17,7 @@ type Config struct {
 	WebhookSecret     string
 	Timezone          string
 	LogLevel          string
+	LogFormat         string
 	AllowedUserIDs    []int64
 	AllowedChatIDs    []int64
 	RegisterWebhook   bool
@@ -24,6 +25,10 @@ type Config struct {
 }
 
 func Load() (Config, error) {
+	if err := loadDotEnvFiles(".env", ".env.local"); err != nil {
+		return Config{}, fmt.Errorf("load .env: %w", err)
+	}
+
 	cfg := Config{
 		HTTPListenAddr:  ":8080",
 		Timezone:        "Europe/London",
@@ -36,6 +41,7 @@ func Load() (Config, error) {
 	cfg.WebhookPath = strings.TrimSpace(os.Getenv("WEBHOOK_PATH"))
 	cfg.WebhookSecret = strings.TrimSpace(os.Getenv("WEBHOOK_SECRET_TOKEN"))
 	cfg.LogLevel = strings.TrimSpace(os.Getenv("LOG_LEVEL"))
+	cfg.LogFormat = strings.TrimSpace(os.Getenv("LOG_FORMAT"))
 	cfg.HTTPListenAddr = envOrDefault("HTTP_LISTEN_ADDR", cfg.HTTPListenAddr)
 	cfg.Timezone = envOrDefault("TIMEZONE", cfg.Timezone)
 	cfg.RegisterWebhook = parseBoolEnv("REGISTER_WEBHOOK", cfg.RegisterWebhook)

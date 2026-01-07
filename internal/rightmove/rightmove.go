@@ -39,14 +39,29 @@ func FetchAndParse(ctx context.Context, rawURL string) (PropertyDetails, error) 
 		return PropertyDetails{}, err
 	}
 
-	details := PropertyDetails{
-		Address: "",
-	}
+	details := PropertyDetails{}
 	details.Address, details.Price = extractDetailsFromJSONLD(doc)
 
-	ogTitle := extractFromOpenGraph(doc, "og:title")
+	addrHTML, priceHTML, agencyHTML := extractDetailsFromHTML(doc)
 	if details.Address == "" {
-		details.Address = ogTitle
+		details.Address = addrHTML
+	}
+	if details.Price == "" {
+		details.Price = priceHTML
+	}
+	if details.Agency == "" {
+		details.Agency = agencyHTML
+	}
+
+	ogTitle := extractFromOpenGraph(doc, "og:title")
+	if details.Address == "" && isLikelyAddress(ogTitle) {
+		titleAddress, titlePrice := addressPriceFromTitle(ogTitle)
+		if details.Address == "" {
+			details.Address = titleAddress
+		}
+		if details.Price == "" {
+			details.Price = titlePrice
+		}
 	}
 	if details.Price == "" {
 		details.Price = priceFromText(ogTitle)
@@ -117,6 +132,40 @@ func extractDetailsFromJSONLD(doc *goquery.Document) (string, string) {
 		return address == "" || price == ""
 	})
 	return address, price
+}
+
+func extractDetailsFromHTML(doc *goquery.Document) (string, string, string) {
+	address := strings.TrimSpace(doc.Find(`h1[itemprop="streetAddress"]`).First().Text())
+	if address == "" {
+		address = strings.TrimSpace(doc.Find("#mapTitleScrollAnchor").First().Text())
+	}
+	if address == "" {
+		address = strings.TrimSpace(doc.Find(`[itemprop="address"] [itemprop="streetAddress"]`).First().Text())
+	}
+
+	price := ""
+	qualifier := doc.Find(`[data-testid="priceQualifier"]`).First()
+	if qualifier.Length() > 0 {
+		article := qualifier.ParentsFiltered("article").First()
+		if article.Length() > 0 {
+			price = firstPriceInSelection(article)
+		}
+	}
+	if price == "" {
+		main := doc.Find("main").First()
+		if main.Length() > 0 {
+			price = firstPriceInSelection(main)
+		}
+	}
+
+	agency := ""
+	agencyImg := doc.Find(`a[href*="/estate-agents/agent/"] img[alt]`).First()
+	if agencyImg.Length() > 0 {
+		if alt, ok := agencyImg.Attr("alt"); ok {
+			agency = strings.TrimSpace(alt)
+		}
+	}
+	return address, price, agency
 }
 
 func findAddress(payload interface{}) string {
@@ -233,6 +282,33 @@ func priceFromText(text string) string {
 	return strings.TrimSpace(match)
 }
 
+func addressPriceFromTitle(title string) (string, string) {
+	if title == "" {
+		return "", ""
+	}
+	if strings.Contains(title, " - £") {
+		parts := strings.SplitN(title, " - £", 2)
+		address := strings.TrimSpace(parts[0])
+		price := priceFromText("£" + strings.TrimSpace(parts[1]))
+		return address, price
+	}
+	return "", priceFromText(title)
+}
+
+func isLikelyAddress(title string) bool {
+	if title == "" {
+		return false
+	}
+	lower := strings.ToLower(title)
+	if strings.Contains(lower, "rightmove") && !strings.Contains(title, ",") {
+		return false
+	}
+	if strings.Contains(title, ",") {
+		return true
+	}
+	return strings.Contains(title, "£")
+}
+
 func formatPrice(value interface{}, currency string) string {
 	if value == nil {
 		return ""
@@ -295,4 +371,17 @@ func formatThousands(value int64) string {
 	}
 	parts = append([]string{raw}, parts...)
 	return sign + strings.Join(parts, ",")
+}
+
+func firstPriceInSelection(selection *goquery.Selection) string {
+	var price string
+	selection.Find("span").EachWithBreak(func(_ int, s *goquery.Selection) bool {
+		text := strings.TrimSpace(s.Text())
+		if text == "" {
+			return true
+		}
+		price = priceFromText(text)
+		return price == ""
+	})
+	return price
 }

@@ -18,6 +18,16 @@ func New(level string) *slog.Logger {
 	return slog.New(handler).With("app", "telegram-house-view-bot")
 }
 
+func NewWithFormat(level, format string) *slog.Logger {
+	opts := &slog.HandlerOptions{Level: parseLevel(level)}
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "text", "console":
+		return slog.New(slog.NewTextHandler(os.Stdout, opts)).With("app", "telegram-house-view-bot")
+	default:
+		return slog.New(slog.NewJSONHandler(os.Stdout, opts)).With("app", "telegram-house-view-bot")
+	}
+}
+
 func NewTelegoAdapter(logger *slog.Logger, botToken string) *TelegoAdapter {
 	replacer := strings.NewReplacer(botToken, "[redacted]")
 	return &TelegoAdapter{logger: logger, replacer: replacer}
